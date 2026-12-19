@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>OnePartyLine</title>
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img src="icon.svg" alt="" width="40" height="40"><h1>OnePartyLine</h1>
+  <input id="search" type="search" placeholder="Search your calls" aria-label="Search your calls">
+  <button id="account" class="quiet" hidden>Sign out</button>
+</header>
+<section id="welcome" hidden>
+  <h2>Your recorded calls</h2>
+  <p id="message">Sign in with the Google account your phone backs up to.</p>
+  <button id="signin" class="primary">Sign in with Google</button>
+</section>
+<main id="main" hidden>
+  <nav id="list" aria-label="Calls"></nav>
+  <article id="call">
+    <div id="panel">
+      <button id="back" class="quiet">‹ All calls</button>
+      <h2 id="who"></h2><p id="when"></p>
+      <div id="view"></div>
+    </div>
+    <div id="controls">
+      <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position">
+      <div class="times"><span id="now">00:00</span><span id="left">-00:00</span></div>
+      <div class="buttons">
+        <div class="tabs" role="group" aria-label="View">
+          <button data-view="audio">Audio</button><button data-view="transcript">Transcript</button><button data-view="summary">Summary</button>
+        </div>
+        <button id="rew" class="round" aria-label="Back 5 seconds">−5</button>
+        <button id="play" class="round big" aria-label="Play">▶</button>
+        <button id="fwd" class="round" aria-label="Forward 10 seconds">+10</button>
+        <button id="speed" class="quiet" aria-label="Playback speed">1.0×</button>
+        <button id="download" class="quiet">Download</button>
+      </div>
+    </div>
+  </article>
+</main>
+<audio id="audio" preload="auto"></audio>
+<script type="module" src="app.js"></script>
+</body>
+</html>
