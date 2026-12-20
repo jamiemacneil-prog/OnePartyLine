@@ -3,7 +3,7 @@ import { CLIENT_ID, FOLDER } from "./config.js";
 const $ = id => document.getElementById(id);
 const demo = new URLSearchParams(location.search).has("demo");
 const audio = $("audio");
-let calls = [], current = null, view = "audio", token = null, audioUrl = null;
+let calls = [], kind = "call", current = null, view = "audio", token = null, audioUrl = null;
 
 const el = (tag, text, cls) => {
   const e = document.createElement(tag);
@@ -17,7 +17,8 @@ const clock = s => {
   return (h ? h + ":" : "") + pad(Math.floor(s / 60) % 60) + ":" + pad(s % 60);
 };
 const fmt = (ms, o) => new Date(ms).toLocaleString(undefined, o);
-const who = c => c.name || c.number || "Unknown caller";
+const kindOf = c => c.kind || "call";
+const who = c => c.name || c.number || (kindOf(c) === "meeting" ? c.title || "Meeting" : "Unknown caller");
 const when = c => fmt(c.start, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const total = () => Number.isFinite(audio.duration) ? audio.duration : current?.seconds || 0;
 
@@ -44,10 +45,16 @@ async function listFiles(q) {
   return files;
 }
 
+const FOLDERS = "mimeType='application/vnd.google-apps.folder' and trashed=false";
+
 async function loadDrive() {
-  const [folder] = await listFiles(
-    `name='${FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-  if (!folder) return [];
+  const [main] = await listFiles(`name='${FOLDER}' and ${FOLDERS}`);
+  if (!main) return [];
+  const [meetings] = await listFiles(`name='Meetings' and '${main.id}' in parents and ${FOLDERS}`);
+  return (await Promise.all([main, meetings].filter(Boolean).map(loadFolder))).flat();
+}
+
+async function loadFolder(folder) {
   const files = await listFiles(`'${folder.id}' in parents and trashed=false`);
   const sound = new Map(files.filter(f => f.name.endsWith(".m4a")).map(f => [f.name.slice(0, -4), f.id]));
   const details = files.filter(f => f.name.endsWith(".json"));
@@ -87,17 +94,29 @@ function signedOut(text) {
 }
 
 async function start() {
-  say("Loading your calls…"); $("signin").hidden = true;
+  say("Loading your recordings…"); $("signin").hidden = true;
   try {
     calls = (demo ? await (await import("./demo.js")).demoCalls() : await loadDrive()).sort((a, b) => b.start - a.start);
   } catch (e) {
-    if (token || demo) { say("Couldn't load your calls. " + e.message); $("signin").hidden = false; }
+    if (token || demo) { say("Couldn't load your recordings. " + e.message); $("signin").hidden = false; }
     return;
   }
-  if (!calls.length) return say("No calls backed up yet. Your phone uploads them each night.");
+  if (!calls.length) return say("Nothing backed up yet. Your phone uploads calls and meetings each night.");
   $("welcome").hidden = true; $("main").hidden = false; $("account").hidden = demo;
+  show(calls.some(c => kindOf(c) === kind) ? kind : kindOf(calls[0]));
+}
+
+/** Switches between phone calls and meetings. */
+function show(k) {
+  kind = k;
+  document.querySelectorAll("[data-kind]").forEach(b => b.setAttribute("aria-pressed", b.dataset.kind === k));
+  audio.pause(); audio.removeAttribute("src"); audio.load();
+  current = null;
+  $("main").classList.remove("open");
   drawList();
-  if (matchMedia("(min-width: 761px)").matches) open(calls[0]);
+  const first = calls.find(c => kindOf(c) === k);
+  $("call").hidden = !first;
+  if (first && matchMedia("(min-width: 761px)").matches) open(first);
 }
 
 /* ---------- List ---------- */
@@ -108,14 +127,15 @@ function drawList() {
   list.replaceChildren();
   let month = null;
   for (const c of calls) {
+    if (kindOf(c) !== kind) continue;
     const lines = (c.transcript || []).map(l => l.text);
-    const hay = [who(c), c.number, when(c), c.summary, ...lines].join("\n").toLowerCase();
+    const hay = [who(c), c.number, c.title, when(c), c.summary, ...lines].join("\n").toLowerCase();
     if (!words.every(w => hay.includes(w))) continue;
     const m = fmt(c.start, { month: "long", year: "numeric" });
     if (m !== month) list.append(el("h3", month = m));
     const b = el("button");
     const row = el("span");
-    row.append(el("i", (c.direction === "out" ? "Outgoing" : c.direction === "in" ? "Incoming" : "Call") + " · " + when(c)), el("i", clock(c.seconds)));
+    row.append(el("i", (kindOf(c) === "meeting" ? "" : (c.direction === "out" ? "Outgoing" : c.direction === "in" ? "Incoming" : "Call") + " · ") + when(c)), el("i", clock(c.seconds)));
     row.querySelectorAll("i").forEach(i => { i.style.fontStyle = "normal"; });
     b.append(el("strong", who(c)), row);
     const hit = words.length && [c.summary || "", ...lines].find(t => words.some(w => t.toLowerCase().includes(w)));
@@ -124,7 +144,7 @@ function drawList() {
     b.onclick = () => open(c);
     list.append(b);
   }
-  if (!list.children.length) list.append(el("p", "No calls match your search."));
+  if (!list.children.length) list.append(el("p", words.length ? "Nothing matches your search." : kind === "meeting" ? "No meetings yet." : "No calls yet."));
 }
 
 /* ---------- One call ---------- */
@@ -170,8 +190,8 @@ function drawView() {
       b.onclick = () => seek(l.t);
       box.append(b);
     }
-    if (!box.children.length) box.append(el("p", "No transcript for this call yet."));
-  } else box.append(el("p", current.summary || "No summary for this call yet."));
+    if (!box.children.length) box.append(el("p", "No transcript yet."));
+  } else box.append(el("p", current.summary || "No summary yet."));
 }
 
 function drawWave() {
@@ -227,6 +247,7 @@ $("search").oninput = drawList;
 $("signin").onclick = signIn;
 // Only forgets the token here: revoking it would also disconnect the phone's nightly backup.
 $("account").onclick = () => signedOut("You're signed out.");
+document.querySelectorAll("[data-kind]").forEach(b => { b.onclick = () => show(b.dataset.kind); });
 document.querySelectorAll("[data-view]").forEach(b => { b.onclick = () => { view = b.dataset.view; drawView(); tick(); }; });
 
 $("welcome").hidden = false;

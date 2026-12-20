@@ -13,20 +13,25 @@
 <body>
 <header>
   <img src="icon.svg" alt="" width="40" height="40"><h1>OnePartyLine <small style="display:block;font-size:13px;color:var(--dim)">by Rust Man Apps</small></h1>
-  <input id="search" type="search" placeholder="Search your calls" aria-label="Search your calls">
+  <input id="search" type="search" placeholder="Search your recordings" aria-label="Search your recordings">
   <button id="account" class="quiet" hidden>Sign out</button>
 </header>
 <section id="welcome" hidden>
-  <h2>Your recorded calls</h2>
+  <h2>Your recordings</h2>
   <p id="message">Sign in with the Google account your phone backs up to.</p>
   <button id="signin" class="primary">Sign in with Google</button>
   <p>by Rust Man Apps · <a href="privacy.html">Privacy policy</a></p>
 </section>
 <main id="main" hidden>
-  <nav id="list" aria-label="Calls"></nav>
+  <div id="side">
+    <div class="tabs" role="group" aria-label="Recordings">
+      <button data-kind="call">Phone calls</button><button data-kind="meeting">Meetings</button>
+    </div>
+    <nav id="list" aria-label="Recordings"></nav>
+  </div>
   <article id="call">
     <div id="panel">
-      <button id="back" class="quiet">‹ All calls</button>
+      <button id="back" class="quiet">‹ Back</button>
       <h2 id="who"></h2><p id="when"></p>
       <div id="view"></div>
     </div>

@@ -13,6 +13,9 @@ a { color: var(--blue); }
 .primary { background: var(--blue); color: var(--ink); border-radius: 24px; padding: 12px 24px; font-weight: 500; }
 #welcome { margin: auto; text-align: center; padding: 24px; }
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px 1fr; gap: 24px; padding: 0 16px 16px; }
+#side { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#side .tabs { margin: 0 0 12px; flex: none; }
+#side .tabs button { flex: 1; }
 #list { overflow-y: auto; }
 #list h3 { font-size: 17px; font-weight: 500; margin: 16px 4px 8px; }
 #list h3:first-child { margin-top: 0; }
@@ -43,6 +46,6 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px 1fr; 
 @media (max-width: 760px) {
   header { padding: 12px; } h1 { display: none; }
   main { grid-template-columns: 1fr; padding: 0 12px 12px; }
-  main.open #list, main:not(.open) #call { display: none; }
+  main.open #side, main:not(.open) #call { display: none; }
   #back { display: block; } .tabs { margin: 0; width: 100%; } .tabs button { flex: 1; }
 }

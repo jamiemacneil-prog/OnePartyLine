@@ -25,5 +25,8 @@ export function demoCalls() {
     make("demo-3", "2026-11-27T17:05", "Sample Supplier", "555-0119", "in",
       "The part is in stock and will ship tomorrow.",
       ["Your part came in this morning.", "Can you ship it tomorrow?", "It'll go out first thing."]),
+    { ...make("demo-4", "2026-12-17T13:00", "Sample site meeting", "", "",
+      "Agreed on the equipment location and a January start.\n\nTo do:\n• Send the drawings by Friday.\n• Book the electrician.",
+      ["Let's put the outdoor unit on the north wall.", "That works. When can you start?", "The second week of January.", "I'll send the drawings by Friday."]), kind: "meeting" },
   ];
 }
