@@ -69,6 +69,7 @@ async function loadFolder(folder) {
       c.file = sound.get(f.name.slice(0, -5));
       c.parent = folder.id;
       c.editsFile = edits.get(c.id);
+      c.edits = { marks: c.marks }; // highlights made on the phone during the meeting
       if (c.editsFile) try { c.edits = await readEdits(c.editsFile); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
       out.push(c);
     }
@@ -113,7 +114,7 @@ async function write(c) {
       const batch = c.pending.slice(), name = c.id + ".edits";
       if (!c.editsFile) c.editsFile = (await listFiles(`name='${name}' and '${c.parent}' in parents and trashed=false`))[0]?.id;
       // Start from what Drive has now, so changes made on another device are kept.
-      const e = c.editsFile ? await readEdits(c.editsFile) : clean();
+      const e = c.editsFile ? await readEdits(c.editsFile) : clean({ marks: c.marks });
       batch.forEach(fn => fn(e));
       const text = JSON.stringify(e);
       if (c.editsFile) await drive("files/" + c.editsFile, { uploadType: "media" }, "PATCH", text, "application/json");
