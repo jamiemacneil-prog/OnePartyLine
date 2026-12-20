@@ -66,6 +66,16 @@
     <div><button type="button" id="cancel" class="quiet">Cancel</button><button class="primary">Save</button></div>
   </form>
 </dialog>
+<dialog id="marker" aria-label="Highlight">
+  <form method="dialog" autocomplete="off">
+    <h2></h2>
+    <p id="said"></p>
+    <label>Highlight name <input name="name"></label>
+    <label>Tag (optional) <input name="tag" list="marktags"></label>
+    <datalist id="marktags"></datalist>
+    <div><button type="button" id="unmark" class="quiet">Remove</button><button type="button" id="later" class="quiet">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
 <audio id="audio" preload="auto"></audio>
 <script type="module" src="app.js"></script>
 </body>

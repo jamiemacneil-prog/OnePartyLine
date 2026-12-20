@@ -83,7 +83,7 @@ async function loadFolder(folder) {
 const clean = e => ({
   name: String(e?.name || ""), star: !!e?.star, folder: String(e?.folder || ""),
   tags: Array.isArray(e?.tags) ? e.tags.map(String) : [],
-  marks: Array.isArray(e?.marks) ? e.marks.filter(m => m && Number.isFinite(m.t)).map(m => ({ id: String(m.id), t: m.t, text: String(m.text || "") })) : [],
+  marks: Array.isArray(e?.marks) ? e.marks.filter(m => m && Number.isFinite(m.t)).map(m => ({ id: String(m.id), t: m.t, text: String(m.text || ""), tag: String(m.tag || "") })) : [],
 });
 const readEdits = async id => clean(await (await drive("files/" + id, { alt: "media" })).json());
 
@@ -95,6 +95,9 @@ function change(c, fn) {
   fn(c.edits);
   if (!demo) c.pending.push(fn);
   drawList(); drawHead();
+  const top = $("view").scrollTop;
+  drawView(); tick();
+  $("view").scrollTop = top;
   save(c);
 }
 
@@ -156,7 +159,7 @@ function signedOut(text) {
   held = unsaved();
   if (held.length) text += " Your last changes will be saved then.";
   token = null; calls = []; current = null; note("");
-  if ($("edit").open) $("edit").close();
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
   audio.pause(); audio.removeAttribute("src");
   if (audioUrl) URL.revokeObjectURL(audioUrl);
   audioUrl = null;
@@ -204,7 +207,10 @@ function show(k) {
 const inKind = () => calls.filter(c => kindOf(c) === kind);
 const names = list => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
 const folders = () => names(calls.map(c => c.edits.folder));
-const tags = () => names(calls.flatMap(c => c.edits.tags));
+const tagsOf = c => [...c.edits.tags, ...c.edits.marks.map(m => m.tag)];
+const tags = () => names(calls.flatMap(tagsOf));
+const same = (list, v) => list.find(n => n.toLowerCase() === v.toLowerCase()) || v; // reuse the spelling already in use
+const fill = (id, list) => $(id).replaceChildren(...list.map(n => { const o = el("option"); o.value = n; return o; }));
 
 function drawFilter() {
   const box = $("filter"), was = box.value;
@@ -215,7 +221,7 @@ function drawFilter() {
     return list.length ? [g] : [];
   };
   box.replaceChildren(option(kind === "meeting" ? "All meetings" : "All calls", "all"), option("★ Starred", "star"), option("With highlights", "marks"),
-    ...group("Folders", "folder:", names(inKind().map(c => c.edits.folder))), ...group("Tags", "tag:", names(inKind().flatMap(c => c.edits.tags))));
+    ...group("Folders", "folder:", names(inKind().map(c => c.edits.folder))), ...group("Tags", "tag:", names(inKind().flatMap(tagsOf))));
   box.value = was;
   if (box.selectedIndex < 0) box.value = "all";
 }
@@ -223,7 +229,7 @@ function drawFilter() {
 function passes(c) {
   const f = $("filter").value, e = c.edits;
   return f === "star" ? e.star : f === "marks" ? e.marks.length > 0 : f.startsWith("folder:") ? e.folder === f.slice(7)
-    : f.startsWith("tag:") ? e.tags.includes(f.slice(4)) : true;
+    : f.startsWith("tag:") ? tagsOf(c).includes(f.slice(4)) : true;
 }
 
 function drawList() {
@@ -234,7 +240,7 @@ function drawList() {
   let month = null;
   for (const c of calls) {
     if (kindOf(c) !== kind || !passes(c)) continue;
-    const lines = [...c.edits.marks.map(m => m.text), ...(c.transcript || []).map(l => l.text)];
+    const lines = [...c.edits.marks.map(m => [m.text, m.tag && "#" + m.tag].filter(Boolean).join(" ")), ...(c.transcript || []).map(l => l.text)];
     const hay = [who(c), phoneName(c), c.edits.folder, ...c.edits.tags, c.number, c.title, when(c), c.summary, ...lines].join("\n").toLowerCase();
     if (!words.every(w => hay.includes(w))) continue;
     const m = fmt(c.start, { month: "long", year: "numeric" });
@@ -298,36 +304,55 @@ async function open(c) {
 
 const lineAt = t => (current.transcript || []).findLast(l => l.t <= t + 0.05);
 
-/** Marks a moment, then shows it with its note ready to type. */
-function addMark(t) {
-  const m = { id: crypto.randomUUID(), t: Math.round(t * 10) / 10, text: "" };
+/** Marks a moment, and asks for its name and tag if wanted. */
+function addMark(t, ask) {
+  const m = { id: crypto.randomUUID(), t: Math.round(t * 10) / 10, text: "", tag: "" };
   change(current, e => {
     if (e.marks.some(x => x.id === m.id)) return;
     e.marks.push({ ...m });
     e.marks.sort((a, b) => a.t - b.t);
   });
-  view = "marks"; drawView(); tick();
-  $("view").querySelector(`[data-mark="${m.id}"] input`)?.focus();
+  if (ask) editMark(m.id, true);
+}
+
+const removeMark = (c, id) => change(c, e => { e.marks = e.marks.filter(m => m.id !== id); });
+
+/** The pop-up that names, tags or removes a highlight. */
+function editMark(id, isNew) {
+  const c = current, m = c.edits.marks.find(m => m.id === id), box = $("marker"), f = box.querySelector("form");
+  if (!m) return;
+  box.querySelector("h2").textContent = "Highlight at " + clock(m.t);
+  $("said").textContent = lineAt(m.t)?.text || "";
+  f.name.value = m.text; f.tag.value = m.tag;
+  fill("marktags", tags());
+  $("later").textContent = isNew ? "Not now" : "Cancel";
+  $("later").onclick = () => box.close();
+  $("unmark").onclick = () => { box.close(); removeMark(c, id); };
+  f.onsubmit = () => {
+    const text = f.name.value.trim(), tag = same(tags(), f.tag.value.trim().replace(/^#+/, ""));
+    if (text !== m.text || tag !== m.tag) change(c, e => { const x = e.marks.find(x => x.id === id); if (x) Object.assign(x, { text, tag }); });
+  };
+  box.showModal();
+  f.name.select();
 }
 
 function drawMarks(box) {
   const c = current;
-  for (const { id, t, text } of c.edits.marks) {
-    const row = el("div", null, "mark"), go = el("button", clock(t), "quiet"), input = el("input"), x = el("button", "✕", "quiet");
-    row.dataset.mark = id;
+  for (const { id, t, text, tag } of c.edits.marks) {
+    const row = el("div", null, "mark"), go = el("button", clock(t), "quiet"), name = el("button", text || "Add a name", "name"), x = el("button", "✕", "quiet");
     go.setAttribute("aria-label", "Play from " + clock(t));
     go.onclick = () => { seek(t); if (audio.src) audio.play(); };
-    input.value = text; input.placeholder = "Add a tag or note"; input.setAttribute("aria-label", "Tag or note at " + clock(t));
-    input.onchange = () => { const v = input.value.trim(); change(c, e => { const m = e.marks.find(m => m.id === id); if (m) m.text = v; }); };
-    input.onkeydown = e => { if (e.key === "Enter") input.blur(); };
+    name.classList.toggle("empty", !text);
+    if (tag) name.append(el("i", "#" + tag));
+    name.onclick = () => editMark(id);
     x.setAttribute("aria-label", "Remove highlight at " + clock(t));
-    x.onclick = () => { change(c, e => { e.marks = e.marks.filter(m => m.id !== id); }); drawView(); };
-    row.append(go, input, x);
+    x.onclick = () => removeMark(c, id);
+    row.append(go, name, x);
     const said = lineAt(t);
     if (said) row.append(el("small", said.text));
     box.append(row);
   }
-  if (!c.edits.marks.length) box.append(el("p", "No highlights yet. Press Highlight while you listen to mark that moment."));
+  if (!c.edits.marks.length) box.append(el("p", "No highlights yet. Press Highlight while you listen, or click the sound wave, to mark a moment."));
 }
 
 function drawView() {
@@ -337,17 +362,23 @@ function drawView() {
   if (!current) return;
   if (view === "audio") {
     const cv = el("canvas");
-    cv.onclick = e => seek(total() * e.offsetX / cv.clientWidth);
+    // A click on a yellow line or its ball opens it; anywhere else adds a new one.
+    cv.onclick = e => {
+      const far = m => Math.abs(markX(m, cv.clientWidth) - e.offsetX);
+      const near = current.edits.marks.toSorted((a, b) => far(a) - far(b))[0];
+      if (near && far(near) <= (e.offsetY < 28 ? 16 : 5)) editMark(near.id);
+      else addMark(total() * e.offsetX / cv.clientWidth);
+    };
     box.append(cv);
     drawWave();
   } else if (view === "transcript") {
     const all = current.transcript || [];
     for (const [i, l] of all.entries()) {
       const row = el("div", null, "said"), h = el("button", null, "quiet");
-      const on = current.edits.marks.some(m => m.t >= l.t - 0.05 && m.t < (all[i + 1]?.t ?? Infinity) - 0.05);
-      row.classList.toggle("marked", on);
+      const on = current.edits.marks.find(m => m.t >= l.t - 0.05 && m.t < (all[i + 1]?.t ?? Infinity) - 0.05);
+      row.classList.toggle("marked", !!on);
       h.textContent = on ? "Highlighted" : "Highlight";
-      h.onclick = () => { if (on) { view = "marks"; drawView(); } else addMark(l.t); };
+      h.onclick = () => on ? editMark(on.id) : addMark(l.t, true);
       const b = el("button", null, "line");
       b.append(el("time", clock(l.t)), el("span", l.text));
       b.onclick = () => seek(l.t);
@@ -358,6 +389,8 @@ function drawView() {
   } else if (view === "marks") drawMarks(box);
   else box.append(el("p", current.summary || "No summary yet."));
 }
+
+const markX = (m, w) => Math.min(w - 8, Math.max(8, w * m.t / (total() || 1)));
 
 function drawWave() {
   const cv = $("view").querySelector("canvas");
@@ -374,10 +407,23 @@ function drawWave() {
     g.beginPath(); g.moveTo(i * 7 + 3, h / 2 - v); g.lineTo(i * 7 + 3, h / 2 + v); g.stroke();
   }
   g.fillStyle = "#ffcf5c";
-  for (const m of current.edits.marks) {
-    const x = Math.min(w - 3, w * m.t / (total() || 1));
-    g.fillRect(x, 0, 2, h); g.beginPath(); g.arc(x + 1, 6, 6, 0, 7); g.fill();
-  }
+  g.font = "14px system-ui, sans-serif"; g.textBaseline = "middle";
+  const marks = current.edits.marks;
+  let used = 0; // how far right the previous line or its name reaches
+  marks.forEach((m, i) => {
+    const x = markX(m, w), room = (i + 1 < marks.length ? markX(marks[i + 1], w) - 9 : w) - x - 13;
+    g.fillRect(x - 1, 0, 2, h); g.beginPath(); g.arc(x, 8, 7, 0, 7); g.fill();
+    const name = m.text || (m.tag && "#" + m.tag), wide = g.measureText(name).width, left = x - 13 - used;
+    const flip = wide > room && left > room, space = flip ? left : room;
+    if (name && space > 24) {
+      let s = name;
+      while (s && g.measureText(s + (s === name ? "" : "…")).width > space) s = s.slice(0, -1);
+      if (s !== name) s += "…";
+      g.textAlign = flip ? "right" : "left";
+      g.fillText(s, flip ? x - 13 : x + 13, 9);
+      used = flip ? x + 9 : x + 13 + g.measureText(s).width;
+    } else used = x + 9;
+  });
 }
 
 function tick() {
@@ -414,16 +460,14 @@ $("download").onclick = () => {
 };
 $("back").onclick = () => { audio.pause(); $("main").classList.remove("open"); };
 $("search").oninput = $("filter").onchange = drawList;
-$("mark").onclick = () => addMark(audio.currentTime);
+$("mark").onclick = () => addMark(audio.currentTime, true);
 $("star").onclick = () => { const on = !current.edits.star; change(current, e => { e.star = on; }); };
 $("rename").onclick = () => {
   const c = current, f = $("edit").querySelector("form");
-  const fill = (id, list) => $(id).replaceChildren(...list.map(n => { const o = el("option"); o.value = n; return o; }));
   fill("folders", folders());
   f.name.value = who(c); f.folder.value = c.edits.folder; f.tags.value = c.edits.tags.join(", ");
   $("used").textContent = tags().length ? "Tags you've used: " + tags().join(", ") : "";
   f.onsubmit = () => {
-    const same = (list, v) => list.find(n => n.toLowerCase() === v.toLowerCase()) || v; // reuse the spelling already in use
     const typed = f.name.value.trim(), name = typed === phoneName(c) ? "" : typed;
     const folder = same(folders(), f.folder.value.trim());
     const list = [...new Set(f.tags.value.split(",").map(t => t.trim().replace(/^#+/, "")).filter(Boolean).map(t => same(tags(), t)))];
@@ -443,7 +487,6 @@ addEventListener("beforeunload", e => { if (unsaved().length) e.preventDefault()
 $("signin").onclick = signIn;
 // Only forgets the token here: revoking it would also disconnect the phone's nightly backup.
 $("account").onclick = async () => {
-  document.activeElement?.blur(); // saves a note still being typed
   await Promise.all(unsaved().map(save));
   if (token && !unsaved().length) signedOut("You're signed out.");
 };

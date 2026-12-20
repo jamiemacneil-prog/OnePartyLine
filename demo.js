@@ -29,6 +29,6 @@ export function demoCalls() {
       "Agreed on the equipment location and a January start.\n\nTo do:\n• Send the drawings by Friday.\n• Book the electrician.",
       ["Let's put the outdoor unit on the north wall.", "That works. When can you start?", "The second week of January.", "I'll send the drawings by Friday."]), kind: "meeting" },
   ];
-  list[0].edits = { star: true, folder: "Quotes", tags: ["follow up"], marks: [{ id: "a", t: 6, text: "Quote due Monday" }] };
+  list[0].edits = { star: true, folder: "Quotes", tags: ["follow up"], marks: [{ id: "a", t: 6, text: "Quote due Monday", tag: "quote" }] };
   return list;
 }
