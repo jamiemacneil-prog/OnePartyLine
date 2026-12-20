@@ -27,12 +27,16 @@
     <div class="tabs" role="group" aria-label="Recordings">
       <button data-kind="call">Phone calls</button><button data-kind="meeting">Meetings</button>
     </div>
+    <select id="filter" aria-label="Show"><option value="all">All calls</option></select>
     <nav id="list" aria-label="Recordings"></nav>
   </div>
   <article id="call">
     <div id="panel">
       <button id="back" class="quiet">‹ Back</button>
-      <h2 id="who"></h2><p id="when"></p>
+      <div id="head"><h2 id="who"></h2><button id="star" class="quiet" aria-label="Star" aria-pressed="false">☆</button><button id="rename" class="quiet">Edit</button></div>
+      <p id="when"></p>
+      <div id="chips"></div>
+      <div id="status" role="status"></div>
       <div id="view"></div>
     </div>
     <div id="controls">
@@ -40,17 +44,28 @@
       <div class="times"><span id="now">00:00</span><span id="left">-00:00</span></div>
       <div class="buttons">
         <div class="tabs" role="group" aria-label="View">
-          <button data-view="audio">Audio</button><button data-view="transcript">Transcript</button><button data-view="summary">Summary</button>
+          <button data-view="audio">Audio</button><button data-view="transcript">Transcript</button><button data-view="summary">Summary</button><button data-view="marks">Highlights</button>
         </div>
         <button id="rew" class="round" aria-label="Back 5 seconds">−5</button>
         <button id="play" class="round big" aria-label="Play">▶</button>
         <button id="fwd" class="round" aria-label="Forward 10 seconds">+10</button>
+        <button id="mark" class="quiet">Highlight</button>
         <button id="speed" class="quiet" aria-label="Playback speed">1.0×</button>
         <button id="download" class="quiet">Download</button>
       </div>
     </div>
   </article>
 </main>
+<dialog id="edit" aria-label="Edit recording">
+  <form method="dialog" autocomplete="off">
+    <label>Name <input name="name"></label>
+    <label>Folder <input name="folder" list="folders" placeholder="Pick one or type a new name"></label>
+    <datalist id="folders"></datalist>
+    <label>Tags, separated by commas <input name="tags" placeholder="quote, follow up"></label>
+    <p id="used"></p>
+    <div><button type="button" id="cancel" class="quiet">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
 <audio id="audio" preload="auto"></audio>
 <script type="module" src="app.js"></script>
 </body>

@@ -15,7 +15,7 @@ export function demoCalls() {
       levels: Array.from({ length: seconds * 4 }, (_, i) => Math.round(100 * loud(i / 4))),
       transcript: lines.map((text, i) => ({ t: i * 6, text })), blob: new Blob([b], { type: "audio/wav" }) };
   };
-  return [
+  const list = [
     make("demo-1", "2026-12-18T14:12", "Sample Customer", "555-0142", "in",
       "The caller wants a heat pump quote before the holidays.\n\nFollow up: send the quote by Monday.",
       ["Hi, I'm calling about the heat pump quote.", "Sure, I can have that to you by Monday.", "Monday works. Does it include installation?", "Yes, installation is included.", "Great, thank you."]),
@@ -29,4 +29,6 @@ export function demoCalls() {
       "Agreed on the equipment location and a January start.\n\nTo do:\n• Send the drawings by Friday.\n• Book the electrician.",
       ["Let's put the outdoor unit on the north wall.", "That works. When can you start?", "The second week of January.", "I'll send the drawings by Friday."]), kind: "meeting" },
   ];
+  list[0].edits = { star: true, folder: "Quotes", tags: ["follow up"], marks: [{ id: "a", t: 6, text: "Quote due Monday" }] };
+  return list;
 }

@@ -18,15 +18,18 @@ const clock = s => {
 };
 const fmt = (ms, o) => new Date(ms).toLocaleString(undefined, o);
 const kindOf = c => c.kind || "call";
-const who = c => c.name || c.number || (kindOf(c) === "meeting" ? c.title || "Meeting" : "Unknown caller");
+const phoneName = c => c.name || c.number || (kindOf(c) === "meeting" ? c.title || "Meeting" : "Unknown caller");
+const who = c => c.edits.name || phoneName(c);
 const when = c => fmt(c.start, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const total = () => Number.isFinite(audio.duration) ? audio.duration : current?.seconds || 0;
 
 /* ---------- Google Drive ---------- */
 
-async function drive(path, params) {
-  const r = await fetch("https://www.googleapis.com/drive/v3/" + path + "?" + new URLSearchParams(params),
-    { headers: { Authorization: "Bearer " + token } });
+async function drive(path, params, method = "GET", body, type) {
+  const headers = { Authorization: "Bearer " + token };
+  if (type) headers["Content-Type"] = type;
+  const r = await fetch("https://www.googleapis.com/" + (body ? "upload/" : "") + "drive/v3/" + path + "?" + new URLSearchParams(params),
+    { method, headers, body, cache: "no-store" });
   if (r.status === 401) { signedOut("Your sign-in expired. Sign in again to continue."); throw new Error("signed out"); }
   if (!r.ok) throw new Error("Google Drive error " + r.status);
   return r;
@@ -57,17 +60,84 @@ async function loadDrive() {
 async function loadFolder(folder) {
   const files = await listFiles(`'${folder.id}' in parents and trashed=false`);
   const sound = new Map(files.filter(f => f.name.endsWith(".m4a")).map(f => [f.name.slice(0, -4), f.id]));
+  const edits = new Map(files.filter(f => f.name.endsWith(".edits")).map(f => [f.name.slice(0, -6), f.id]));
   const details = files.filter(f => f.name.endsWith(".json"));
   const out = [];
   const worker = async () => {
     for (let f; (f = details.shift());) {
       const c = await (await drive("files/" + f.id, { alt: "media" })).json();
       c.file = sound.get(f.name.slice(0, -5));
+      c.parent = folder.id;
+      c.editsFile = edits.get(c.id);
+      if (c.editsFile) try { c.edits = await readEdits(c.editsFile); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
       out.push(c);
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
   return out;
+}
+
+/* ---------- Your changes: name, star, folder, tags and highlights ----------
+   Kept in <id>.edits beside the recording, because the phone's backup replaces <id>.json. */
+
+const clean = e => ({
+  name: String(e?.name || ""), star: !!e?.star, folder: String(e?.folder || ""),
+  tags: Array.isArray(e?.tags) ? e.tags.map(String) : [],
+  marks: Array.isArray(e?.marks) ? e.marks.filter(m => m && Number.isFinite(m.t)).map(m => ({ id: String(m.id), t: m.t, text: String(m.text || "") })) : [],
+});
+const readEdits = async id => clean(await (await drive("files/" + id, { alt: "media" })).json());
+
+let held = []; // recordings whose changes were still unsaved when the sign-in expired
+const unsaved = () => [...held, ...calls].filter(c => c.pending.length);
+
+/** Makes a change on screen now and saves it. A change may be applied twice, so it must be safe to repeat. */
+function change(c, fn) {
+  fn(c.edits);
+  if (!demo) c.pending.push(fn);
+  drawList(); drawHead();
+  save(c);
+}
+
+function save(c) {
+  if (demo) return note("These are samples, so changes aren't saved.");
+  return c.saving ||= write(c).finally(() => { c.saving = null; });
+}
+
+async function write(c) {
+  note("Saving…");
+  try {
+    while (c.pending.length) {
+      const batch = c.pending.slice(), name = c.id + ".edits";
+      if (!c.editsFile) c.editsFile = (await listFiles(`name='${name}' and '${c.parent}' in parents and trashed=false`))[0]?.id;
+      // Start from what Drive has now, so changes made on another device are kept.
+      const e = c.editsFile ? await readEdits(c.editsFile) : clean();
+      batch.forEach(fn => fn(e));
+      const text = JSON.stringify(e);
+      if (c.editsFile) await drive("files/" + c.editsFile, { uploadType: "media" }, "PATCH", text, "application/json");
+      else {
+        const part = t => `--opl-part\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${t}\r\n`;
+        const meta = JSON.stringify({ name, parents: [c.parent], mimeType: "application/json" });
+        c.editsFile = (await (await drive("files", { uploadType: "multipart", fields: "id" }, "POST",
+          part(meta) + part(text) + "--opl-part--", "multipart/related; boundary=opl-part")).json()).id;
+      }
+      c.pending.splice(0, batch.length);
+      c.pending.forEach(fn => fn(e));
+      c.edits = e;
+    }
+    note(unsaved().length ? "Saving…" : "Saved");
+  } catch (e) {
+    if (token) note("Couldn't save your changes. " + e.message, true);
+  }
+}
+
+function note(text, retry) {
+  const box = $("status");
+  box.replaceChildren(text);
+  if (retry) {
+    const b = el("button", "Try again", "quiet");
+    b.onclick = () => unsaved().forEach(save);
+    box.append(b);
+  }
 }
 
 function signIn() {
@@ -83,7 +153,10 @@ function signIn() {
 const say = t => { $("message").textContent = t; };
 
 function signedOut(text) {
-  token = null; calls = []; current = null;
+  held = unsaved();
+  if (held.length) text += " Your last changes will be saved then.";
+  token = null; calls = []; current = null; note("");
+  if ($("edit").open) $("edit").close();
   audio.pause(); audio.removeAttribute("src");
   if (audioUrl) URL.revokeObjectURL(audioUrl);
   audioUrl = null;
@@ -101,6 +174,12 @@ async function start() {
     if (token || demo) { say("Couldn't load your recordings. " + e.message); $("signin").hidden = false; }
     return;
   }
+  for (const c of calls) { c.edits = clean(c.edits); c.pending = []; }
+  for (const old of held.splice(0)) {
+    const c = calls.find(c => c.id === old.id && c.parent === old.parent);
+    if (!c) continue;
+    c.pending = old.pending; c.pending.forEach(fn => fn(c.edits)); save(c);
+  }
   if (!calls.length) return say("Nothing backed up yet. Your phone uploads calls and meetings each night.");
   $("welcome").hidden = true; $("main").hidden = false; $("account").hidden = demo;
   show(calls.some(c => kindOf(c) === kind) ? kind : kindOf(calls[0]));
@@ -113,6 +192,7 @@ function show(k) {
   audio.pause(); audio.removeAttribute("src"); audio.load();
   current = null;
   $("main").classList.remove("open");
+  $("filter").value = "all";
   drawList();
   const first = calls.find(c => kindOf(c) === k);
   $("call").hidden = !first;
@@ -121,15 +201,41 @@ function show(k) {
 
 /* ---------- List ---------- */
 
+const inKind = () => calls.filter(c => kindOf(c) === kind);
+const names = list => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const folders = () => names(calls.map(c => c.edits.folder));
+const tags = () => names(calls.flatMap(c => c.edits.tags));
+
+function drawFilter() {
+  const box = $("filter"), was = box.value;
+  const option = (text, value) => { const o = el("option", text); o.value = value; return o; };
+  const group = (label, key, list) => {
+    const g = el("optgroup"); g.label = label;
+    g.append(...list.map(n => option(n, key + n)));
+    return list.length ? [g] : [];
+  };
+  box.replaceChildren(option(kind === "meeting" ? "All meetings" : "All calls", "all"), option("★ Starred", "star"), option("With highlights", "marks"),
+    ...group("Folders", "folder:", names(inKind().map(c => c.edits.folder))), ...group("Tags", "tag:", names(inKind().flatMap(c => c.edits.tags))));
+  box.value = was;
+  if (box.selectedIndex < 0) box.value = "all";
+}
+
+function passes(c) {
+  const f = $("filter").value, e = c.edits;
+  return f === "star" ? e.star : f === "marks" ? e.marks.length > 0 : f.startsWith("folder:") ? e.folder === f.slice(7)
+    : f.startsWith("tag:") ? e.tags.includes(f.slice(4)) : true;
+}
+
 function drawList() {
+  drawFilter();
   const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
   const list = $("list");
   list.replaceChildren();
   let month = null;
   for (const c of calls) {
-    if (kindOf(c) !== kind) continue;
-    const lines = (c.transcript || []).map(l => l.text);
-    const hay = [who(c), c.number, c.title, when(c), c.summary, ...lines].join("\n").toLowerCase();
+    if (kindOf(c) !== kind || !passes(c)) continue;
+    const lines = [...c.edits.marks.map(m => m.text), ...(c.transcript || []).map(l => l.text)];
+    const hay = [who(c), phoneName(c), c.edits.folder, ...c.edits.tags, c.number, c.title, when(c), c.summary, ...lines].join("\n").toLowerCase();
     if (!words.every(w => hay.includes(w))) continue;
     const m = fmt(c.start, { month: "long", year: "numeric" });
     if (m !== month) list.append(el("h3", month = m));
@@ -137,17 +243,35 @@ function drawList() {
     const row = el("span");
     row.append(el("i", (kindOf(c) === "meeting" ? "" : (c.direction === "out" ? "Outgoing" : c.direction === "in" ? "Incoming" : "Call") + " · ") + when(c)), el("i", clock(c.seconds)));
     row.querySelectorAll("i").forEach(i => { i.style.fontStyle = "normal"; });
-    b.append(el("strong", who(c)), row);
+    b.append(el("strong", (c.edits.star ? "★ " : "") + who(c)), row);
+    const labels = [c.edits.folder && "📁 " + c.edits.folder, ...c.edits.tags.map(t => "#" + t)].filter(Boolean);
+    if (labels.length) b.append(el("small", labels.join("  ")));
     const hit = words.length && [c.summary || "", ...lines].find(t => words.some(w => t.toLowerCase().includes(w)));
     if (hit) b.append(el("small", hit));
     b.setAttribute("aria-current", c === current);
     b.onclick = () => open(c);
     list.append(b);
   }
-  if (!list.children.length) list.append(el("p", words.length ? "Nothing matches your search." : kind === "meeting" ? "No meetings yet." : "No calls yet."));
+  if (!list.children.length) list.append(el("p", words.length || $("filter").value !== "all" ? "Nothing matches." : kind === "meeting" ? "No meetings yet." : "No calls yet."));
 }
 
 /* ---------- One call ---------- */
+
+/** The name, star, folder and tags above the recording. */
+function drawHead() {
+  const c = current;
+  if (!c) return;
+  $("who").textContent = who(c);
+  $("star").textContent = c.edits.star ? "★" : "☆";
+  $("star").setAttribute("aria-pressed", c.edits.star);
+  const chip = (text, value) => {
+    const b = el("button", text, "quiet");
+    b.onclick = () => { $("filter").value = value; drawList(); $("main").classList.remove("open"); };
+    return b;
+  };
+  $("chips").replaceChildren(...(c.edits.folder ? [chip("📁 " + c.edits.folder, "folder:" + c.edits.folder)] : []),
+    ...c.edits.tags.map(t => chip("#" + t, "tag:" + t)));
+}
 
 async function open(c) {
   current = c;
@@ -155,10 +279,9 @@ async function open(c) {
   if (audioUrl) URL.revokeObjectURL(audioUrl);
   audioUrl = null;
   $("main").classList.add("open");
-  $("who").textContent = who(c);
-  $("when").textContent = [fmt(c.start, { dateStyle: "long", timeStyle: "short" }), c.name && c.number].filter(Boolean).join(" · ");
-  $("play").disabled = $("download").disabled = true;
-  drawList(); drawView(); tick();
+  $("when").textContent = [fmt(c.start, { dateStyle: "long", timeStyle: "short" }), who(c) !== c.number && c.number].filter(Boolean).join(" · ");
+  $("play").disabled = $("download").disabled = $("mark").disabled = true;
+  drawHead(); drawList(); drawView(); tick();
   try {
     if (!c.blob) {
       if (!c.file) throw new Error("The audio file isn't in Drive.");
@@ -167,10 +290,44 @@ async function open(c) {
     if (current !== c) return;
     audio.src = audioUrl = URL.createObjectURL(c.blob);
     audio.playbackRate = speeds[speed];
-    $("play").disabled = $("download").disabled = false;
+    $("play").disabled = $("download").disabled = $("mark").disabled = false;
   } catch (e) {
     if (current === c) $("when").textContent += " · " + e.message;
   }
+}
+
+const lineAt = t => (current.transcript || []).findLast(l => l.t <= t + 0.05);
+
+/** Marks a moment, then shows it with its note ready to type. */
+function addMark(t) {
+  const m = { id: crypto.randomUUID(), t: Math.round(t * 10) / 10, text: "" };
+  change(current, e => {
+    if (e.marks.some(x => x.id === m.id)) return;
+    e.marks.push({ ...m });
+    e.marks.sort((a, b) => a.t - b.t);
+  });
+  view = "marks"; drawView(); tick();
+  $("view").querySelector(`[data-mark="${m.id}"] input`)?.focus();
+}
+
+function drawMarks(box) {
+  const c = current;
+  for (const { id, t, text } of c.edits.marks) {
+    const row = el("div", null, "mark"), go = el("button", clock(t), "quiet"), input = el("input"), x = el("button", "✕", "quiet");
+    row.dataset.mark = id;
+    go.setAttribute("aria-label", "Play from " + clock(t));
+    go.onclick = () => { seek(t); if (audio.src) audio.play(); };
+    input.value = text; input.placeholder = "Add a tag or note"; input.setAttribute("aria-label", "Tag or note at " + clock(t));
+    input.onchange = () => { const v = input.value.trim(); change(c, e => { const m = e.marks.find(m => m.id === id); if (m) m.text = v; }); };
+    input.onkeydown = e => { if (e.key === "Enter") input.blur(); };
+    x.setAttribute("aria-label", "Remove highlight at " + clock(t));
+    x.onclick = () => { change(c, e => { e.marks = e.marks.filter(m => m.id !== id); }); drawView(); };
+    row.append(go, input, x);
+    const said = lineAt(t);
+    if (said) row.append(el("small", said.text));
+    box.append(row);
+  }
+  if (!c.edits.marks.length) box.append(el("p", "No highlights yet. Press Highlight while you listen to mark that moment."));
 }
 
 function drawView() {
@@ -184,14 +341,22 @@ function drawView() {
     box.append(cv);
     drawWave();
   } else if (view === "transcript") {
-    for (const l of current.transcript || []) {
+    const all = current.transcript || [];
+    for (const [i, l] of all.entries()) {
+      const row = el("div", null, "said"), h = el("button", null, "quiet");
+      const on = current.edits.marks.some(m => m.t >= l.t - 0.05 && m.t < (all[i + 1]?.t ?? Infinity) - 0.05);
+      row.classList.toggle("marked", on);
+      h.textContent = on ? "Highlighted" : "Highlight";
+      h.onclick = () => { if (on) { view = "marks"; drawView(); } else addMark(l.t); };
       const b = el("button", null, "line");
       b.append(el("time", clock(l.t)), el("span", l.text));
       b.onclick = () => seek(l.t);
-      box.append(b);
+      row.append(b, h);
+      box.append(row);
     }
     if (!box.children.length) box.append(el("p", "No transcript yet."));
-  } else box.append(el("p", current.summary || "No summary yet."));
+  } else if (view === "marks") drawMarks(box);
+  else box.append(el("p", current.summary || "No summary yet."));
 }
 
 function drawWave() {
@@ -207,6 +372,11 @@ function drawWave() {
     const v = Math.max(0, ...src.slice(a, b)) / 100 * Math.min(h * 0.7, 320) / 2 + 1;
     g.strokeStyle = i / n < at ? "#a9c4f5" : "#85888e";
     g.beginPath(); g.moveTo(i * 7 + 3, h / 2 - v); g.lineTo(i * 7 + 3, h / 2 + v); g.stroke();
+  }
+  g.fillStyle = "#ffcf5c";
+  for (const m of current.edits.marks) {
+    const x = Math.min(w - 3, w * m.t / (total() || 1));
+    g.fillRect(x, 0, 2, h); g.beginPath(); g.arc(x + 1, 6, 6, 0, 7); g.fill();
   }
 }
 
@@ -243,10 +413,40 @@ $("download").onclick = () => {
   a.href = audioUrl; a.download = current.id + (current.blob.type.includes("wav") ? ".wav" : ".m4a"); a.click();
 };
 $("back").onclick = () => { audio.pause(); $("main").classList.remove("open"); };
-$("search").oninput = drawList;
+$("search").oninput = $("filter").onchange = drawList;
+$("mark").onclick = () => addMark(audio.currentTime);
+$("star").onclick = () => { const on = !current.edits.star; change(current, e => { e.star = on; }); };
+$("rename").onclick = () => {
+  const c = current, f = $("edit").querySelector("form");
+  const fill = (id, list) => $(id).replaceChildren(...list.map(n => { const o = el("option"); o.value = n; return o; }));
+  fill("folders", folders());
+  f.name.value = who(c); f.folder.value = c.edits.folder; f.tags.value = c.edits.tags.join(", ");
+  $("used").textContent = tags().length ? "Tags you've used: " + tags().join(", ") : "";
+  f.onsubmit = () => {
+    const same = (list, v) => list.find(n => n.toLowerCase() === v.toLowerCase()) || v; // reuse the spelling already in use
+    const typed = f.name.value.trim(), name = typed === phoneName(c) ? "" : typed;
+    const folder = same(folders(), f.folder.value.trim());
+    const list = [...new Set(f.tags.value.split(",").map(t => t.trim().replace(/^#+/, "")).filter(Boolean).map(t => same(tags(), t)))];
+    const newName = name !== c.edits.name, newFolder = folder !== c.edits.folder, newTags = list.join() !== c.edits.tags.join();
+    if (newName || newFolder || newTags) change(c, e => {
+      if (newName) e.name = name;
+      if (newFolder) e.folder = folder;
+      if (newTags) e.tags = [...list];
+    });
+  };
+  $("edit").showModal();
+  f.name.select();
+};
+$("who").onclick = () => $("rename").click();
+$("cancel").onclick = () => $("edit").close();
+addEventListener("beforeunload", e => { if (unsaved().length) e.preventDefault(); });
 $("signin").onclick = signIn;
 // Only forgets the token here: revoking it would also disconnect the phone's nightly backup.
-$("account").onclick = () => signedOut("You're signed out.");
+$("account").onclick = async () => {
+  document.activeElement?.blur(); // saves a note still being typed
+  await Promise.all(unsaved().map(save));
+  if (token && !unsaved().length) signedOut("You're signed out.");
+};
 document.querySelectorAll("[data-kind]").forEach(b => { b.onclick = () => show(b.dataset.kind); });
 document.querySelectorAll("[data-view]").forEach(b => { b.onclick = () => { view = b.dataset.view; drawView(); tick(); }; });
 
